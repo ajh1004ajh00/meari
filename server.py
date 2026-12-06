@@ -1108,7 +1108,7 @@ def resume_interrupted():
 
 ENG.recording_now = recording_now   # recording has priority when the two engines must take turns
 if llm_choice().startswith("local:"):
-    ENG.preset = llm_choice()[6:]    # the summary engine chosen last time
+    ENG.restore_preset(llm_choice()[6:])    # the summary engine chosen last time
 threading.Thread(target=backlog_worker, daemon=True).start()
 threading.Thread(target=idle_watcher, daemon=True).start()
 threading.Thread(target=resume_interrupted, daemon=True).start()
@@ -1184,7 +1184,8 @@ async def ask(sid: str, req: Request):
     if not llm_is_cloud() and not ENG.llm.ready():
         if not ENG.ensure("llm"):
             raise HTTPException(409, "녹음이 끝나면 답할 수 있어요")
-        raise HTTPException(503, "질문에 답할 엔진을 켜는 중이에요(약 20초). 준비되면 다시 질문해 주세요.")
+        if not ENG.llm.ready():
+            raise HTTPException(503, "질문에 답할 엔진을 켜는 중이에요(약 20초). 준비되면 다시 질문해 주세요.")
     text = transcript_text(sid)[-36000:]
     mats = materials_text(sid, 6000)
     qa = rj(d / "qa.json", [])

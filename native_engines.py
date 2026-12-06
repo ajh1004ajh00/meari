@@ -7,6 +7,8 @@ Two local servers, started on demand and stopped when idle:
 - text:   llama.cpp `llama-server` for everything that reads the transcript as text (summary, quiz,
   Q&A, translation tab). The model and its launch options are read from Hermes Agent's
   `presets.ini` (the same files and tuned settings Hermes uses), or given directly.
+  With MEARI_LLM_URL set, text goes to an OpenAI-compatible server that is already running instead
+  (it loads the model named in the request); Meari starts no llama-server then.
 
 GPU memory: both stay loaded while they fit in MEARI_GPU_BUDGET_GB. Otherwise they take turns and
 recording always wins: speech chunks are queued (and caught up later) while a text job finishes,
@@ -24,6 +26,7 @@ import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import requests
 
@@ -42,6 +45,9 @@ LLM_PRESET = os.environ.get("MEARI_LLM", "Qwen3.8-27B-UD-Q4_K_M")      # a secti
 LLM_MODEL = os.environ.get("MEARI_LLM_MODEL", "")                      # or a GGUF path (overrides the preset's model)
 LLM_CTX = int(os.environ.get("MEARI_LLM_CTX", "65536"))               # Meari sends at most ~36k characters
 LLM_PORT = int(os.environ.get("MEARI_LLM_PORT", "8092"))
+# An OpenAI-compatible server that is already running, used instead of starting llama-server:
+LLM_URL = os.environ.get("MEARI_LLM_URL", "").rstrip("/")             # e.g. http://127.0.0.1:8090/v1
+LLM_UNLOAD_URL = os.environ.get("MEARI_LLM_UNLOAD_URL", "")           # POST here makes that server free the GPU
 GPU_BUDGET_GB = float(os.environ.get("MEARI_GPU_BUDGET_GB", "80"))
 ASR_GB = float(os.environ.get("MEARI_ASR_GB", "24"))
 
@@ -49,6 +55,24 @@ ASR_GB = float(os.environ.get("MEARI_ASR_GB", "24"))
 _VALUE_KEYS = {"model-draft", "spec-type", "spec-draft-n-max", "cache-type-k", "cache-type-v", "flash-attn",
                "batch-size", "ubatch-size", "lazy-mode", "top-k", "top-p", "min-p", "temp", "chat-template-kwargs"}
 _FLAG_KEYS = {"backend-sampling", "spec-draft-backend-sampling"}   # "on" -> bare flag
+
+
+def _served_models() -> dict[str, float]:
+    """MEARI_LLM_MODELS "id=GB,id=GB": the model ids the server at MEARI_LLM_URL serves, with their GPU memory."""
+    out: dict[str, float] = {}
+    for item in os.environ.get("MEARI_LLM_MODELS", "").split(","):
+        name, _, gb = item.strip().partition("=")
+        if name.strip():
+            try:
+                out[name.strip()] = float(gb)
+            except ValueError:
+                out[name.strip()] = 0.0
+    return out
+
+
+SERVED = _served_models() if LLM_URL else {}
+if LLM_URL and LLM_PRESET not in SERVED:
+    LLM_PRESET = next(iter(SERVED), "")       # MEARI_LLM names another model: start with the first one listed
 
 
 def _gguf_gb(path: str) -> float:
@@ -66,7 +90,10 @@ def _presets() -> configparser.ConfigParser:
 
 
 def list_presets() -> list[dict]:
-    """Local text models Hermes has set up (name, size on disk), for the summary-engine choice."""
+    """Local text models to choose from for summaries: name and size (GB). Hermes' presets, or with
+    MEARI_LLM_URL the models listed in MEARI_LLM_MODELS."""
+    if LLM_URL:
+        return [{"id": name, "gb": gb} for name, gb in SERVED.items()]
     out = []
     for name in _presets().sections():
         model = _presets().get(name, "model", fallback="")
@@ -94,6 +121,13 @@ def llm_args(preset: str | None = None) -> tuple[list[str], float]:
     shards = [model] if "-00001-of-" not in model else [str(p) for p in Path(model).parent.glob(Path(model).name.split("-00001-of-")[0] + "-0*-of-*.gguf")]
     gb = sum(_gguf_gb(s) for s in shards) + _gguf_gb(sec.get("model-draft", "")) + 3.0   # + KV cache/compute buffers
     return args, gb
+
+
+def llm_gb(preset: str | None = None) -> float:
+    """Estimated GPU memory (GB) of the chosen text model."""
+    if LLM_URL:
+        return SERVED.get(preset or ENG.preset, 0.0)
+    return llm_args(preset)[1]
 
 
 class Engine:
@@ -145,6 +179,41 @@ class Engine:
         _save_pids()
 
 
+class ServedEngine(Engine):
+    """Text engine on a server Meari does not start (MEARI_LLM_URL). The server loads a model when a request
+    names it, so "running" here means Meari has sent it work since the last unload and it may hold GPU memory."""
+
+    def __init__(self, name: str, url: str, unload_url: str):
+        u = urlsplit(url)
+        super().__init__(name, "", u.port or (443 if u.scheme == "https" else 80), "")
+        self.url, self.unload_url, self.host = url, unload_url, u.hostname or "127.0.0.1"
+        self.held = False
+
+    def _port_open(self) -> bool:
+        with socket.socket() as s:
+            s.settimeout(0.3 if self.host in ("127.0.0.1", "localhost") else 2)
+            return s.connect_ex((self.host, self.port)) == 0
+
+    def ready(self) -> bool:
+        return self.held and self._port_open()
+
+    def running(self) -> bool:
+        return self.held
+
+    def start(self, args: list[str]):
+        if not self._port_open():
+            raise RuntimeError(f"text engine server is not running: {self.url} (MEARI_LLM_URL)")
+        self.held = True
+
+    def stop(self):
+        held, self.held = self.held, False
+        if held and self.unload_url:
+            try:
+                requests.post(self.unload_url, json={}, timeout=120)
+            except requests.RequestException:
+                pass
+
+
 def _save_pids():
     try:
         PID_FILE.write_text(json.dumps({e.name: e.proc.pid for e in (ENG.asr, ENG.llm) if e.proc and e.proc.poll() is None}))
@@ -170,7 +239,7 @@ def _kill_orphans():
 class Engines:
     def __init__(self):
         self.asr = Engine("asr", ASR_EXE, ASR_PORT, "/health")
-        self.llm = Engine("llm", LLM_EXE, LLM_PORT, "/health")
+        self.llm = ServedEngine("llm", LLM_URL, LLM_UNLOAD_URL) if LLM_URL else Engine("llm", LLM_EXE, LLM_PORT, "/health")
         self._lock = threading.RLock()
         self._llm_users = 0
         self.recording_now = lambda: False     # set by server.py
@@ -185,9 +254,14 @@ class Engines:
                 self.preset = name
                 self.llm.stop()
 
+    def restore_preset(self, name: str):
+        """The model chosen last time (saved by the app), unless this PC no longer offers it."""
+        if not LLM_URL or name in SERVED:
+            self.preset = name
+
     def coexist(self) -> bool:
         try:
-            gb = llm_args()[1]
+            gb = llm_gb()
         except Exception:
             gb = 0.0
         return ASR_GB + gb <= GPU_BUDGET_GB
@@ -208,7 +282,7 @@ class Engines:
             if role == "asr":
                 e.start(["serve", "--asr-model", ASR_MODEL, "--host", "127.0.0.1", "--port", str(ASR_PORT)])
             else:
-                e.start(llm_args()[0])
+                e.start([] if LLM_URL else llm_args()[0])
             return e.ready()
 
     def wait(self, role: str, timeout: float = 900, on_wait=None):
@@ -264,8 +338,10 @@ class Engines:
 
     def llm_chat(self, messages, max_tokens=2048, temperature=0.0, timeout=1800) -> str:
         with self.using_llm():
-            r = requests.post(self.llm.base + "/v1/chat/completions", json={
-                "model": "meari", "messages": messages, "max_tokens": max_tokens, "temperature": temperature,
+            if LLM_URL and not self.preset:
+                raise RuntimeError("no text model: list the server's model ids in MEARI_LLM_MODELS")
+            r = requests.post((LLM_URL or self.llm.base + "/v1") + "/chat/completions", json={
+                "model": self.preset if LLM_URL else "meari", "messages": messages, "max_tokens": max_tokens, "temperature": temperature,
                 "chat_template_kwargs": {"enable_thinking": False}}, timeout=timeout)
         if not r.ok:
             raise RuntimeError(f"text engine error {r.status_code}: {r.text[:300]}")

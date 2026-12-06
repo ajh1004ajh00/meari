@@ -88,7 +88,7 @@ No WSL or Linux VM is started, and nothing runs under x64 emulation (Prism), so 
 | GPU | Blackwell generation required (NVFP4 model) |
 | OS | Windows 11 ARM64 — runs natively, **no WSL** |
 | Speech engine | NVIDIA [NeMo-Speech.cpp](https://github.com/NVIDIA/NeMo-Speech.cpp) 0.3.0 `windows-aarch64-cuda` |
-| Summary engine | llama.cpp `llama-server` (Windows ARM64 CUDA) with a local GGUF model, or the Claude Code / Codex CLI (subscription) |
+| Summary engine | llama.cpp `llama-server` (Windows ARM64 CUDA) with a local GGUF model, an OpenAI-compatible server that is already running, or the Claude Code / Codex CLI (subscription) |
 | Disk | ≈21 GB speech model + a summary model (e.g. Qwen3.8-27B, 16.5 GB) |
 | App build | Rust (`aarch64-pc-windows-msvc`), Visual Studio Build Tools (ARM64), WebView2 |
 
@@ -148,6 +148,10 @@ hf download AtomicChat/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B-GGUF `
 - **Local**: a Windows ARM64 `llama-server.exe` (llama.cpp CUDA build) and a GGUF language model. If you use Hermes Agent, Meari reads
   the models and launch settings Hermes already has (`presets.ini`); you pick one in the app.
   Speculative decoding follows the Hermes settings too (a DFlash2 draft model for Qwen3.8-27B, MTP for Flash-Next).
+- **Local, a server that is already running**: if another program serves your models, put its OpenAI-compatible address (`…/v1`)
+  in `MEARI_LLM_URL` and its model ids with their GPU memory (GB) in `MEARI_LLM_MODELS`. Meari then starts no `llama-server`
+  and sends its requests there. The app offers the models you listed, and the server loads the one a request names.
+  With `MEARI_LLM_UNLOAD_URL` set, Meari sends a `POST` there to unload the model when you stop the engines or when the speech engine needs the GPU.
 - **Subscription (optional)**: sign in to the [Claude Code](https://claude.com/claude-code) CLI or the Codex CLI with your subscription and Claude or GPT become choices (no API keys).
   With these, **transcripts leave the PC** (audio files do not); the app says so when you pick one.
   - Claude: called as `claude -p` with no tools, MCP or saved session; choose Sonnet or Opus.
@@ -185,6 +189,9 @@ Put machine-specific values in `local.env` — copy `local.env.example`. The ser
 | `MEARI_LLAMA_SERVER` | `D:\Tools\local-vlm\llamacpp\llama-server.exe` | llama-server for summaries |
 | `MEARI_LLM` | `Qwen3.8-27B-UD-Q4_K_M` | Initial summary model (a name in Hermes' `presets.ini`); changeable in the app |
 | `MEARI_LLM_MODEL` | (none) | GGUF path when not using Hermes |
+| `MEARI_LLM_URL` | (none) | Address of an OpenAI-compatible server that is already running (e.g. `http://127.0.0.1:8090/v1`). When set, Meari starts no `llama-server` and sends requests here |
+| `MEARI_LLM_MODELS` | (none) | That server's model ids and GPU memory (GB): `id=32,other-id=80`. They become the choices in the app; without `MEARI_LLM` the first one is used at start |
+| `MEARI_LLM_UNLOAD_URL` | (none) | Address that unloads the model (`POST`). Without it Meari cannot free that server's GPU memory |
 | `MEARI_GPU_BUDGET_GB` | `80` | GPU budget for keeping both engines loaded; above it they take turns |
 | `MEARI_FFMPEG` | `ffmpeg` | ffmpeg for uploaded audio/video files |
 | `MEARI_SPEECH_LANG` | `ko` | Language spoken in recordings: `ko` / `en` / `auto` (separate from the UI language) |
