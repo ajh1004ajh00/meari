@@ -8,7 +8,8 @@ Two local servers, started on demand and stopped when idle:
   Q&A, translation tab). The model and its launch options are read from Hermes Agent's
   `presets.ini` (the same files and tuned settings Hermes uses), or given directly.
   With MEARI_LLM_URL set, text goes to an OpenAI-compatible server that is already running instead
-  (it loads the model named in the request); Meari starts no llama-server then.
+  (it loads the model named in the request); Meari starts no llama-server then. If that server is
+  off, MEARI_LLM_START (a command) starts it.
 
 GPU memory: both stay loaded while they fit in MEARI_GPU_BUDGET_GB. Otherwise they take turns and
 recording always wins: speech chunks are queued (and caught up later) while a text job finishes,
@@ -48,6 +49,8 @@ LLM_PORT = int(os.environ.get("MEARI_LLM_PORT", "8092"))
 # An OpenAI-compatible server that is already running, used instead of starting llama-server:
 LLM_URL = os.environ.get("MEARI_LLM_URL", "").rstrip("/")             # e.g. http://127.0.0.1:8090/v1
 LLM_UNLOAD_URL = os.environ.get("MEARI_LLM_UNLOAD_URL", "")           # POST here makes that server free the GPU
+LLM_START = os.environ.get("MEARI_LLM_START", "")                     # command that starts that server when it is off
+LLM_START_WAIT = float(os.environ.get("MEARI_LLM_START_WAIT", "60"))  # seconds to wait for it to open its port
 GPU_BUDGET_GB = float(os.environ.get("MEARI_GPU_BUDGET_GB", "80"))
 ASR_GB = float(os.environ.get("MEARI_ASR_GB", "24"))
 
@@ -201,8 +204,17 @@ class ServedEngine(Engine):
         return self.held
 
     def start(self, args: list[str]):
+        if not self._port_open() and LLM_START:
+            # The server may stop itself when idle; MEARI_LLM_START starts it again. Meari does not own it
+            # (no PID is kept), so it is never stopped from here: MEARI_LLM_UNLOAD_URL only unloads the model.
+            subprocess.Popen(LLM_START, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             creationflags=CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP, close_fds=True)
+            deadline = time.monotonic() + LLM_START_WAIT
+            while time.monotonic() < deadline and not self._port_open():
+                time.sleep(0.5)
         if not self._port_open():
-            raise RuntimeError(f"text engine server is not running: {self.url} (MEARI_LLM_URL)")
+            raise RuntimeError(f"text engine server is not running: {self.url} (MEARI_LLM_URL"
+                               + (", MEARI_LLM_START did not start it)" if LLM_START else ")"))
         self.held = True
 
     def stop(self):

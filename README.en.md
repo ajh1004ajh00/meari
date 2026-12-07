@@ -152,6 +152,7 @@ hf download AtomicChat/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B-GGUF `
   in `MEARI_LLM_URL` and its model ids with their GPU memory (GB) in `MEARI_LLM_MODELS`. Meari then starts no `llama-server`
   and sends its requests there. The app offers the models you listed, and the server loads the one a request names.
   With `MEARI_LLM_UNLOAD_URL` set, Meari sends a `POST` there to unload the model when you stop the engines or when the speech engine needs the GPU.
+  If that server stops itself when idle, put a command that starts it in `MEARI_LLM_START`: when the server is off, Meari runs it without a window and waits for the server to open.
 - **Subscription (optional)**: sign in to the [Claude Code](https://claude.com/claude-code) CLI or the Codex CLI with your subscription and Claude or GPT become choices (no API keys).
   With these, **transcripts leave the PC** (audio files do not); the app says so when you pick one.
   - Claude: called as `claude -p` with no tools, MCP or saved session; choose Sonnet or Opus.
@@ -192,6 +193,8 @@ Put machine-specific values in `local.env` — copy `local.env.example`. The ser
 | `MEARI_LLM_URL` | (none) | Address of an OpenAI-compatible server that is already running (e.g. `http://127.0.0.1:8090/v1`). When set, Meari starts no `llama-server` and sends requests here |
 | `MEARI_LLM_MODELS` | (none) | That server's model ids and GPU memory (GB): `id=32,other-id=80`. They become the choices in the app; without `MEARI_LLM` the first one is used at start |
 | `MEARI_LLM_UNLOAD_URL` | (none) | Address that unloads the model (`POST`). Without it Meari cannot free that server's GPU memory |
+| `MEARI_LLM_START` | (none) | Command that starts that server when it is off. Meari only starts it, never stops it |
+| `MEARI_LLM_START_WAIT` | `60` | Seconds to wait for the server to open after that command |
 | `MEARI_GPU_BUDGET_GB` | `80` | GPU budget for keeping both engines loaded; above it they take turns |
 | `MEARI_FFMPEG` | `ffmpeg` | ffmpeg for uploaded audio/video files |
 | `MEARI_SPEECH_LANG` | `ko` | Language spoken in recordings: `ko` / `en` / `auto` (separate from the UI language) |

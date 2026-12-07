@@ -152,6 +152,7 @@ hf download AtomicChat/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B-GGUF `
   `MEARI_LLM_MODELS`에 그 서버의 모델 id와 GPU 사용량(GB)을 적어요. 그러면 메아리는 `llama-server`를 켜지 않고
   그 주소로 요청해요. 앱의 선택지에는 적어 둔 모델이 나오고, 모델은 요청을 받은 서버가 올려요.
   `MEARI_LLM_UNLOAD_URL`을 적어 두면 엔진을 끄거나 받아쓰기 엔진에 GPU를 내줄 때 그 주소로 `POST`를 보내 모델을 내리게 해요.
+  그 서버가 쉴 때 스스로 꺼진다면 `MEARI_LLM_START`에 켜는 명령을 적어 두세요. 꺼져 있으면 메아리가 창 없이 실행하고 켜질 때까지 기다려요.
 - **구독(선택)**: [Claude Code](https://claude.com/claude-code) CLI나 Codex CLI에 구독 계정으로 로그인해 두면 Claude·GPT를 고를 수 있어요(API 키 불필요).
   이걸 고르면 **원고가 PC 밖으로 보내져요**(녹음 파일은 아님). 앱이 고를 때 알려요.
   - Claude: `claude -p`로 도구·MCP·세션 저장 없이 부르고, Sonnet / Opus 중에서 골라요.
@@ -192,6 +193,8 @@ cd desktop; cargo build --release; copy target\release\meari.exe ..\Meari.exe
 | `MEARI_LLM_URL` | (없음) | 이미 켜 둔 OpenAI 호환 서버 주소(예: `http://127.0.0.1:8090/v1`). 적으면 `llama-server`를 켜지 않고 여기로 요청해요 |
 | `MEARI_LLM_MODELS` | (없음) | 그 서버의 모델 id와 GPU 사용량(GB): `id=32,다른id=80`. 앱의 선택지가 되고, `MEARI_LLM`이 없으면 첫 번째로 시작해요 |
 | `MEARI_LLM_UNLOAD_URL` | (없음) | 모델을 내리게 하는 주소(`POST`). 없으면 메아리는 그 서버의 GPU 메모리를 비우지 못해요 |
+| `MEARI_LLM_START` | (없음) | 그 서버가 꺼져 있을 때 켜는 명령. 메아리는 켜기만 하고 끄지는 않아요 |
+| `MEARI_LLM_START_WAIT` | `60` | 켜는 명령 뒤 서버가 열릴 때까지 기다리는 시간(초) |
 | `MEARI_GPU_BUDGET_GB` | `80` | 두 엔진을 함께 켜 둘 GPU 예산. 넘으면 번갈아 켜요 |
 | `MEARI_FFMPEG` | `ffmpeg` | 음성·영상 파일 변환용 ffmpeg |
 | `MEARI_SPEECH_LANG` | `ko` | 녹음되는 말의 언어: `ko` / `en` / `auto` (화면 언어와 별개) |
